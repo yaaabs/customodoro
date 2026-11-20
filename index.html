@@ -2467,20 +2467,6 @@
         navigator.serviceWorker
           .register("/sw.js")
           .then((registration) => {
-
-            // Check for updates immediately and every 30 seconds
-            const checkForUpdates = () => {
-              registration.update().catch(() => {
-                window.customodoroLogger.error("INDEX_SERVICE_WORKER_UPDATE_CHECK_FAILED");
-              });
-            };
-
-            // Check for updates on registration
-            checkForUpdates();
-
-            // Check for updates periodically
-            setInterval(checkForUpdates, 30000); // Every 30 seconds
-
             // Listen for service worker updates
             registration.addEventListener("updatefound", () => {
               const newWorker = registration.installing;
