@@ -13,6 +13,8 @@ const {
   applyManualWinners,
   addAwardsToSource,
   announcedWinners,
+  validateMonthlySnapshot,
+  loadOrCreateSnapshot,
 } = require("../scripts/monthly-leaderboard-badges.js");
 const { createHarness } = require("./helpers/browser-harness.cjs");
 
@@ -57,6 +59,79 @@ test("August fixture selects the stated category winners", () => {
   assert.equal(buildAwards(winners, month, {
     total_focus: "focus.webp", total_sessions: "session.webp", longest_streak: "streak.webp", overall_champion: "champion.webp",
   }).length, 4);
+});
+
+test("monthly snapshot validation requires all four winners and matching month metadata", () => {
+  const month = parseMonthKey("2026-08", new Date(2026, 8, 3));
+  const snapshot = {
+    year: 2026,
+    monthNumber: 8,
+    winners: {
+      total_focus: { username: "Amy" },
+      total_sessions: { username: "Ben" },
+      longest_streak: { username: "Cam" },
+      overall_champion: { username: "Amy" },
+    },
+  };
+  assert.equal(validateMonthlySnapshot(snapshot, month), snapshot);
+  assert.throws(() => validateMonthlySnapshot({ ...snapshot, winners: { ...snapshot.winners, longest_streak: null } }, month), /Streak Legend winner/);
+  assert.throws(() => validateMonthlySnapshot({ ...snapshot, monthNumber: 9 }, month), /does not match/);
+});
+
+test("an existing finalized snapshot wins over changed calculations", async () => {
+  const month = parseMonthKey("2026-08", new Date(2026, 8, 3));
+  const saved = { winners: Object.fromEntries([
+    ["total_focus", "Saved Focus"],
+    ["total_sessions", "Saved Sessions"],
+    ["longest_streak", "Saved Streak"],
+    ["overall_champion", "Saved Champion"],
+  ].map(([category, username]) => [category, { username }])) };
+  let calculated = false;
+  let finalized = false;
+  const result = await loadOrCreateSnapshot({
+    month,
+    readSnapshot: async () => saved,
+    calculate: async () => { calculated = true; throw new Error("should not recalculate"); },
+    finalize: async () => { finalized = true; },
+  });
+  assert.equal(result.snapshot, saved);
+  assert.equal(result.finalized, true);
+  assert.equal(result.created, false);
+  assert.equal(calculated, false);
+  assert.equal(finalized, false);
+});
+
+test("a missing snapshot is finalized and the saved result becomes authoritative", async () => {
+  const month = parseMonthKey("2026-08", new Date(2026, 8, 3));
+  const winners = Object.fromEntries(["total_focus", "total_sessions", "longest_streak", "overall_champion"].map((category) => [category, { username: `Calculated ${category}` }]));
+  const saved = { winners: Object.fromEntries(Object.keys(winners).map((category) => [category, { username: `Finalized ${category}` }])) };
+  let finalizeCalls = 0;
+  const result = await loadOrCreateSnapshot({
+    month,
+    readSnapshot: async () => null,
+    calculate: async () => ({ winners }),
+    finalize: async (candidate) => { finalizeCalls += 1; assert.equal(candidate.winners.total_focus.username, "Calculated total_focus"); return saved; },
+  });
+  assert.equal(finalizeCalls, 1);
+  assert.equal(result.snapshot, saved);
+  assert.equal(result.created, true);
+  assert.equal(result.snapshot.winners.total_focus.username, "Finalized total_focus");
+});
+
+test("dry-run previews a missing snapshot without finalizing it", async () => {
+  const month = parseMonthKey("2026-08", new Date(2026, 8, 3));
+  const calculated = { winners: Object.fromEntries(["total_focus", "total_sessions", "longest_streak", "overall_champion"].map((category) => [category, { username: category }])) };
+  let finalizeCalls = 0;
+  const result = await loadOrCreateSnapshot({
+    month,
+    dryRun: true,
+    readSnapshot: async () => null,
+    calculate: async () => calculated,
+    finalize: async () => { finalizeCalls += 1; },
+  });
+  assert.equal(result.snapshot, calculated);
+  assert.equal(result.finalized, false);
+  assert.equal(finalizeCalls, 0);
 });
 
 test("ties use alphabetical username order", () => {
@@ -125,6 +200,7 @@ test("addAwardsToSource appends to existing users and inserts new users below th
   assert.deepEqual(Object.keys(sandbox.result), [...Object.keys(original.result), "Brand New", "Zed"]);
   assert.equal(sandbox.result.Kumari.at(-1).icon, "images/badges/custom-badges/2026-10/oct-focus.webp");
   assert.equal(sandbox.result["Brand New"][0].date, "2026-11-01");
+  assert.equal(next.replace(/\r\n/g, "").includes("\n"), false);
   assert.equal(addAwardsToSource(next, awards, "October").added.length, 0);
 });
 

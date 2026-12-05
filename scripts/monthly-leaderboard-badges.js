@@ -14,6 +14,7 @@ const CATEGORY_META = {
   longest_streak: { title: "Streak Legend", suffix: "streak", description: (month) => `Honored for holding the longest streak in ${month}.` },
   overall_champion: { title: "Overall Champion", suffix: "champion", description: (month) => `Awarded for being the top overall performer with the highest average across all categories in ${month}.` },
 };
+const CATEGORY_KEYS = Object.keys(CATEGORY_META);
 
 function previousMonthKey(today = new Date()) {
   const previous = new Date(today.getFullYear(), today.getMonth() - 1, 1);
@@ -137,10 +138,46 @@ function buildAwards(winners, month, assets) {
   });
 }
 
+function validateMonthlySnapshot(snapshot, month) {
+  if (!snapshot || typeof snapshot !== "object" || !snapshot.winners || typeof snapshot.winners !== "object") {
+    throw new Error(`The ${month.key} leaderboard snapshot is missing its winners.`);
+  }
+
+  if (snapshot.year != null && Number(snapshot.year) !== month.year) {
+    throw new Error(`The saved leaderboard snapshot does not match ${month.key}.`);
+  }
+  if (snapshot.monthNumber != null && Number(snapshot.monthNumber) !== month.month + 1) {
+    throw new Error(`The saved leaderboard snapshot does not match ${month.key}.`);
+  }
+
+  CATEGORY_KEYS.forEach((category) => {
+    const winner = snapshot.winners[category];
+    if (!winner || typeof winner.username !== "string" || !winner.username.trim()) {
+      throw new Error(`The ${month.key} leaderboard snapshot is missing a ${CATEGORY_META[category].title} winner.`);
+    }
+  });
+
+  return snapshot;
+}
+
+async function loadOrCreateSnapshot({ month, force = false, dryRun = false, readSnapshot, calculate, finalize }) {
+  if (!force) {
+    const saved = await readSnapshot(month);
+    if (saved) return { snapshot: validateMonthlySnapshot(saved, month), finalized: true, created: false };
+  }
+
+  const calculated = validateMonthlySnapshot(await calculate(month), month);
+  if (dryRun) return { snapshot: calculated, finalized: false, created: false };
+
+  const saved = await finalize(calculated, month);
+  if (!saved) throw new Error(`Could not load the finalized ${month.key} leaderboard snapshot after saving it.`);
+  return { snapshot: validateMonthlySnapshot(saved, month), finalized: true, created: true };
+}
+
 const ACHIEVEMENTS_FILE = path.join(ROOT, "js", "database-achievements.js");
 const SEPARATOR = "    //================================================================//";
 
-function formatAchievement(award, monthName) {
+function formatAchievement(award, monthName, eol = "\n") {
   const description = JSON.stringify(award.description);
   const oneLine = `        description: ${description},`;
   return [
@@ -148,10 +185,10 @@ function formatAchievement(award, monthName) {
     "      {",
     `        title: ${JSON.stringify(award.title)},`,
     `        icon: ${JSON.stringify(award.icon_path)},`,
-    oneLine.length <= 80 ? oneLine : `        description:\n          ${description},`,
+    oneLine.length <= 80 ? oneLine : `        description:${eol}          ${description},`,
     `        date: ${JSON.stringify(award.awarded_on)},`,
     "      },",
-  ].join("\n");
+  ].join(eol);
 }
 
 // Adds each award to the hardcodedAchievements map: appended to the user's existing block,
@@ -160,6 +197,7 @@ function addAwardsToSource(source, awards, monthName) {
   const start = source.indexOf("const hardcodedAchievements = {");
   const end = start < 0 ? -1 : source.indexOf("\n  };", start);
   if (end < 0) throw new Error("Could not find hardcodedAchievements in js/database-achievements.js.");
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let body = source.slice(start, end);
   const byUser = new Map();
   awards.forEach((award) => {
@@ -169,21 +207,21 @@ function addAwardsToSource(source, awards, monthName) {
   });
   const added = [];
   for (const { username, awards: list } of byUser.values()) {
-    const blocks = [...body.matchAll(/^    ("[^"\n]+"|[A-Za-z_$][\w$]*): \[\n/gm)];
+    const blocks = [...body.matchAll(/^    ("[^"\n]+"|[A-Za-z_$][\w$]*): \[\r?\n/gm)];
     const existing = blocks.find((match) => match[1].replace(/^"|"$/g, "").toLowerCase() === username.toLowerCase());
     if (existing) {
       const blockStart = existing.index + existing[0].length;
-      const close = body.indexOf("\n    ],", blockStart);
+      const close = body.indexOf(`${eol}    ],`, blockStart);
       const fresh = list.filter((award) => !body.slice(blockStart, close).includes(JSON.stringify(award.icon_path)));
       if (!fresh.length) continue;
-      body = body.slice(0, close) + "\n\n" + fresh.map((award) => formatAchievement(award, monthName)).join("\n\n") + body.slice(close);
+      body = body.slice(0, close) + eol + eol + fresh.map((award) => formatAchievement(award, monthName, eol)).join(eol + eol) + body.slice(close);
       added.push({ username, awards: fresh, newUser: false });
     } else {
       const last = blocks[blocks.length - 1];
-      let insertAt = body.indexOf("\n    ],", last.index) + "\n    ],".length;
-      if (body.slice(insertAt).startsWith("\n" + SEPARATOR)) insertAt += 1 + SEPARATOR.length;
+      let insertAt = body.indexOf(`${eol}    ],`, last.index) + `${eol}    ],`.length;
+      if (body.slice(insertAt).startsWith(eol + SEPARATOR)) insertAt += eol.length + SEPARATOR.length;
       const key = /^[A-Za-z_$][\w$]*$/.test(username) ? username : JSON.stringify(username);
-      const block = `\n\n${SEPARATOR}\n    ${key}: [\n${list.map((award) => formatAchievement(award, monthName)).join("\n\n")}\n    ],\n${SEPARATOR}`;
+      const block = `${eol}${eol}${SEPARATOR}${eol}    ${key}: [${eol}${list.map((award) => formatAchievement(award, monthName, eol)).join(eol + eol)}${eol}    ],${eol}${SEPARATOR}`;
       body = body.slice(0, insertAt) + block + body.slice(insertAt);
       added.push({ username, awards: list, newUser: true });
     }
@@ -238,6 +276,21 @@ async function fetchUsers(url, headers) {
   return users;
 }
 
+async function fetchFinalizedSnapshot(url, headers, month) {
+  const rows = await request(`${url}/rest/v1/monthly_leaderboard_snapshots?select=snapshot_data&month_key=eq.${month.key}`, {
+    method: "GET",
+    headers: { ...headers, Range: "0-1" },
+  });
+  if (!Array.isArray(rows)) throw new Error(`Could not read the ${month.key} leaderboard snapshot.`);
+  if (rows.length > 1) throw new Error(`More than one finalized snapshot exists for ${month.key}.`);
+  return rows[0]?.snapshot_data || null;
+}
+
+function getSnapshotFromFinalizeResult(result) {
+  if (Array.isArray(result)) return result[0]?.snapshot_data || null;
+  return result?.snapshot_data || null;
+}
+
 // Old months were announced already, so the posted winners (hardcoded achievements) are the truth.
 // Pins each category the calculation disagrees with; applyManualWinners throws if that account is gone or ambiguous.
 function keepAnnouncedWinners(winners, users, month) {
@@ -258,32 +311,53 @@ async function run(argv = process.argv.slice(2)) {
   readEnv(); const url = process.env.SUPABASE_URL; const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required in .env.");
   const headers = { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
-  const users = await fetchUsers(url, headers);
-
-  const winnersFile = path.join(ROOT, "images", "badges", "custom-badges", month.key, "winners.txt");
-  let winners = calculateMonthlyWinners(users, month);
-  if (fs.existsSync(winnersFile)) {
-    winners = applyManualWinners(winners, parseWinnersFile(fs.readFileSync(winnersFile, "utf8")), users, month);
-    console.log(`Using winners from ${path.relative(ROOT, winnersFile)}`);
-  }
-  if (snapshotOnly) winners = keepAnnouncedWinners(winners, users, month);
+  const result = await loadOrCreateSnapshot({
+    month,
+    force,
+    dryRun,
+    readSnapshot: (targetMonth) => fetchFinalizedSnapshot(url, headers, targetMonth),
+    calculate: async (targetMonth) => {
+      const users = await fetchUsers(url, headers);
+      const winnersFile = path.join(ROOT, "images", "badges", "custom-badges", targetMonth.key, "winners.txt");
+      let winners = calculateMonthlyWinners(users, targetMonth);
+      if (fs.existsSync(winnersFile)) {
+        winners = applyManualWinners(winners, parseWinnersFile(fs.readFileSync(winnersFile, "utf8")), users, targetMonth);
+        console.log(`Using winners from ${path.relative(ROOT, winnersFile)}`);
+      }
+      if (snapshotOnly) winners = keepAnnouncedWinners(winners, users, targetMonth);
+      return winners;
+    },
+    finalize: async (winners, targetMonth) => {
+      const finalized = await request(`${url}/rest/v1/rpc/finalize_monthly_badges`, {
+        method: "POST",
+        headers,
+      }, {
+        p_month_key: targetMonth.key,
+        p_participant_count: winners.totalParticipants,
+        p_snapshot_data: winners,
+        p_awards: [],
+        p_force_correct: force,
+      });
+      return getSnapshotFromFinalizeResult(finalized) || fetchFinalizedSnapshot(url, headers, targetMonth);
+    },
+  });
+  const winners = result.snapshot;
 
   if (dryRun) {
-    console.log(`Dry run ${month.key} (${winners.totalParticipants} participants): ${summarize(winners)}`);
+    const source = result.finalized ? "finalized snapshot" : "calculated preview; no snapshot exists yet";
+    console.log(`Dry run ${month.key} (${winners.totalParticipants} participants; ${source}): ${summarize(winners)}`);
     if (!snapshotOnly) syncAchievementsFile(buildAwards(winners, month, assets), month.monthName, false);
     return null;
   }
 
-  // The snapshot is saved first: it freezes the month, so later duplicate accounts or renames cannot rewrite History.
+  // The snapshot is the source of truth, so badges match the finalized Global Leaderboard History.
   // No award rows are sent: badges live in js/database-achievements.js, and monthly_badge_awards.user_id is a uuid
   // column that cannot hold legacy ids like "user_1781452682597_...".
-  const result = await request(`${url}/rest/v1/rpc/finalize_monthly_badges`, { method: "POST", headers }, { p_month_key: month.key, p_participant_count: winners.totalParticipants, p_snapshot_data: winners, p_awards: [], p_force_correct: force });
-  // An already-saved month returns its stored snapshot; badges follow that, not a fresh calculation.
-  const saved = result?.snapshot_data?.winners ? result.snapshot_data : winners;
-  console.log(`${force ? "Corrected" : "Snapshot saved"} ${month.key}: ${summarize(saved)}`);
-  if (!snapshotOnly) syncAchievementsFile(buildAwards(saved, month, assets), month.monthName, true);
-  return result;
+  const status = force ? "Corrected" : result.created ? "Snapshot saved for" : "Using finalized snapshot for";
+  console.log(`${status} ${month.key}: ${summarize(winners)}`);
+  if (!snapshotOnly) syncAchievementsFile(buildAwards(winners, month, assets), month.monthName, true);
+  return winners;
 }
 
 if (require.main === module) run().catch((error) => { console.error(`Monthly badge awards failed: ${error.message}`); process.exitCode = 1; });
-module.exports = { parseMonthKey, getBadgeAssets, calculateMonthlyWinners, buildAwards, extractProductivityStats, longestStreak, parseWinnersFile, applyManualWinners, addAwardsToSource, announcedWinners };
+module.exports = { parseMonthKey, getBadgeAssets, calculateMonthlyWinners, buildAwards, extractProductivityStats, longestStreak, parseWinnersFile, applyManualWinners, addAwardsToSource, announcedWinners, validateMonthlySnapshot, loadOrCreateSnapshot };

@@ -30,18 +30,19 @@ leaderboard participation.
 
 ## Monthly leaderboard badges
 
-1. Drop the four month-prefixed WebP badge images into `images/badges/custom-badges/YYYY-MM/` (for example `oct-focus.webp`, `oct-session.webp`, `oct-streak.webp`, `oct-champion.webp`).
-2. Run the script for the most recent month (add a `YYYY-MM` to pick another one). It needs a local `.env` with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to read the leaderboard.
-3. It writes the winners' badges into `js/database-achievements.js`: added to the user's existing entry, or as a new entry below the last user. Badges already listed are skipped, so rerunning is safe.
+1. Add the four month-prefixed WebP badge images to `images/badges/custom-badges/YYYY-MM/` (for December 2026: `dec-focus.webp`, `dec-session.webp`, `dec-streak.webp`, and `dec-champion.webp`). The command checks that every expected asset exists.
+2. Preview and then run the command for that completed month. It needs a local `.env` with `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
+3. The command uses an existing finalized Global Leaderboard snapshot when available. If none exists, it calculates winners from synced productivity data and saves a snapshot first; the saved snapshot is then the source for the badges.
+4. It adds each winner's badge to their existing entry in `js/database-achievements.js`, or creates an entry for a new username. Badges already listed are skipped, so rerunning is safe. Review and commit the JS diff manually.
 
 ```bash
-npm run monthly-badges -- --dry-run   # preview the winners and the entries it would add
-npm run monthly-badges                # write them
+npm run monthly-badges -- --dry-run 2026-12  # preview without saving a snapshot or changing the JS file
+npm run monthly-badges -- 2026-12            # save a missing snapshot and add the badges
 ```
 
-To pick the winners yourself, add a `winners.txt` next to that month's badge images (lines like `focus: username`, plus `session:`, `streak:` and `champion:`). It is gitignored, and the command uses it instead of the calculated winners.
+If a `winners.txt` is present beside the assets, it can override calculated winners only when a snapshot is first created. An already-finalized snapshot always takes precedence. Use `--force-correct` only for a reviewed correction to a finalized month.
 
-Before writing the file, the command saves an immutable snapshot of the month to Supabase, so History can no longer change when accounts are duplicated or renamed. Accounts whose days are an exact copy of an older account are counted once. Apply [`supabase/migrations/20260903000000_monthly_badges.sql`](supabase/migrations/20260903000000_monthly_badges.sql) and [`20261004000000_fix_monthly_badges_month_key_check.sql`](supabase/migrations/20261004000000_fix_monthly_badges_month_key_check.sql) once first.
+When creating a snapshot, accounts whose month data is an exact copy of an older account are counted once. Apply [`supabase/migrations/20260903000000_monthly_badges.sql`](supabase/migrations/20260903000000_monthly_badges.sql) and [`20261004000000_fix_monthly_badges_month_key_check.sql`](supabase/migrations/20261004000000_fix_monthly_badges_month_key_check.sql) once first.
 
 To freeze months that were announced before snapshots existed, run `npm run monthly-badges -- YYYY-MM --snapshot-only`. It skips the images and the achievements file, and keeps the announced winners from `js/database-achievements.js` wherever the calculation disagrees.
 
