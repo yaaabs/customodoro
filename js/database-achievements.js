@@ -302,6 +302,14 @@
         description: "Honored for holding the longest streak in April.",
         date: "2026-05-01",
       },
+
+      // Streak Legend Badge for November
+      {
+        title: "Streak Legend",
+        icon: "images/badges/custom-badges/2026-11/nov-streak.webp",
+        description: "Honored for holding the longest streak in November.",
+        date: "2026-12-01",
+      },
     ],
     //================================================================//
 
@@ -346,6 +354,23 @@
         icon: "images/badges/custom-badges/2026-06/june-focus-points.webp",
         description: "Crowned for earning the highest Focus Points in June.",
         date: "2026-07-01",
+      },
+
+      // Focus King Badge for November
+      {
+        title: "Focus King",
+        icon: "images/badges/custom-badges/2026-11/nov-focus.webp",
+        description: "Crowned for earning the highest Focus Points in November.",
+        date: "2026-12-01",
+      },
+
+      // Overall Champion Badge for November
+      {
+        title: "Overall Champion",
+        icon: "images/badges/custom-badges/2026-11/nov-champion.webp",
+        description:
+          "Awarded for being the top overall performer with the highest average across all categories in November.",
+        date: "2026-12-01",
       },
     ],
     //================================================================//
@@ -552,6 +577,14 @@
         description:
           "Awarded for being the top overall performer with the highest average across all categories in October.",
         date: "2026-11-01",
+      },
+
+      // Session Master Badge for November
+      {
+        title: "Session Master",
+        icon: "images/badges/custom-badges/2026-11/nov-session.webp",
+        description: "Recognized for completing the most sessions in November.",
+        date: "2026-12-01",
       },
     ],
     //================================================================//
